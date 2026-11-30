@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { verifySessionToken, SESSION_COOKIE_NAME, getUserById } from '@/lib/auth';
-import { readQuotes, writeQuotes, readInventory, writeInventory } from '@/lib/labData';
+import { readQuotes, writeQuotes } from '@/lib/labData';
+import { adjustSpool } from '@/lib/inventoryStore';
+import { touchQuote } from '@/lib/quoteOps';
 import { EMPTY_QC, type ProductionInfo, type QualityCheck } from '@/lib/production';
 import { logActivity } from '@/lib/activity';
 
@@ -73,9 +75,7 @@ export async function PATCH(request: NextRequest) {
     ];
     // Il filamento sprecato esce davvero dal magazzino
     if (spoolId && grams > 0) {
-      const inv = readInventory();
-      inv.spools = inv.spools.map(s => (s.id === spoolId ? { ...s, weightRemaining: Math.max(0, Number(s.weightRemaining) - grams) } : s));
-      writeInventory(inv);
+      adjustSpool(spoolId, -grams, { type: 'scarto', quoteId: String(q.id), note: `Tentativo fallito: ${String(f.reason || 'senza motivo').slice(0, 80)}`, user: user.username });
     }
     changes.push('tentativo fallito');
   }
@@ -102,6 +102,7 @@ export async function PATCH(request: NextRequest) {
   }
 
   q.production = prod;
+  touchQuote(q);
   writeQuotes(quotes);
   if (changes.length) logActivity(user.username, 'produzione', String(q.id), `${q.name}: ${[...new Set(changes)].join(', ')}`);
   return NextResponse.json({ quote: q });

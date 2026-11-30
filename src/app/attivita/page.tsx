@@ -7,7 +7,7 @@ interface Entry { id: string; at: string; user: string; area: string; ref: strin
 
 const AREAS: Array<[string, string]> = [
   ['', 'Tutto'], ['lavori', 'Lavori'], ['produzione', 'Produzione'], ['magazzino', 'Magazzino'],
-  ['listino', 'Listino'], ['clienti', 'Clienti'], ['catalogo', 'Catalogo'], ['utenti', 'Utenti'], ['chiavi', 'Chiavi API'],
+  ['listino', 'Listino'], ['clienti', 'Clienti'], ['catalogo', 'Catalogo'], ['manutenzione', 'Manutenzione'], ['utenti', 'Utenti'], ['chiavi', 'Chiavi API'], ['integrazioni', 'Integrazioni'],
 ];
 
 function dayLabel(iso: string) {

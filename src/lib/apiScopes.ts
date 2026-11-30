@@ -20,30 +20,51 @@ export const RESOURCES: ResourceDef[] = [
   {
     id: 'quotes',
     label: 'Preventivi e lavori',
-    description: 'Elenco, dettaglio e stato dei lavori; con scrittura crea richieste e cambia stato.',
+    description: 'Lavori, file, stime, storico e documenti PDF; con scrittura crea, modifica, duplica ed elimina lavori, carica file e registra le stampe.',
     actions: ['read', 'write'],
     minRole: { read: 'operatore', write: 'operatore' },
   },
   {
     id: 'clients',
     label: 'Clienti',
-    description: 'Anagrafica clienti ricavata dai lavori, con totali e saldo.',
-    actions: ['read'],
-    minRole: { read: 'operatore', write: 'admin' },
+    description: 'Schede clienti con totali e saldo; con scrittura crea, modifica, unisce ed elimina i clienti.',
+    actions: ['read', 'write'],
+    minRole: { read: 'operatore', write: 'operatore' },
   },
   {
     id: 'inventory',
     label: 'Magazzino',
-    description: 'Bobine e componenti; con scrittura aggiorna il peso residuo delle bobine.',
+    description: 'Bobine, tipi di bobina, componenti e movimenti; con scrittura crea, modifica, pesa e archivia.',
     actions: ['read', 'write'],
     minRole: { read: 'operatore', write: 'operatore' },
   },
   {
     id: 'maintenance',
     label: 'Manutenzione',
-    description: 'Stampanti, contatori ore e interventi.',
+    description: 'Stampanti, contatori ore e interventi; con scrittura aggiunge stampanti, ore e interventi.',
     actions: ['read', 'write'],
     minRole: { read: 'operatore', write: 'operatore' },
+  },
+  {
+    id: 'payments',
+    label: 'Pagamenti',
+    description: 'Acconti e saldi registrati sui lavori (solo registrazione, nessun incasso online).',
+    actions: ['read', 'write'],
+    minRole: { read: 'operatore', write: 'operatore' },
+  },
+  {
+    id: 'webhooks',
+    label: 'Webhook',
+    description: 'Notifiche firmate verso sistemi esterni quando cambiano lavori, magazzino e pagamenti.',
+    actions: ['read', 'write'],
+    minRole: { read: 'admin', write: 'admin' },
+  },
+  {
+    id: 'audit',
+    label: 'Registro accessi API',
+    description: 'Tutte le richieste fatte con le chiavi API: chi, cosa, quando, esito.',
+    actions: ['read'],
+    minRole: { read: 'admin', write: 'admin' },
   },
   {
     id: 'analytics',
@@ -129,12 +150,19 @@ export function requiredScope(pathname: string, method: string): Scope | '*' | n
   const write = !['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase());
   const a = write ? 'write' : 'read';
   const p = pathname.replace(/\/+$/, '');
+  const under = (base: string) => p === base || p.startsWith(`${base}/`);
 
   if (p === '/api/v1/me' || p === '/api/v1') return write ? null : '*';
-  if (p === '/api/v1/quotes' || p.startsWith('/api/v1/quotes/') || p === '/api/quotes') return `quotes:${a}`;
-  if (p === '/api/v1/clients' || p.startsWith('/api/v1/clients/')) return write ? null : 'clients:read';
-  if (p === '/api/v1/inventory' || p.startsWith('/api/v1/inventory/') || p === '/api/inventory' || p === '/api/inventory/consume') return `inventory:${a}`;
-  if (p === '/api/v1/maintenance' || p === '/api/maintenance') return `maintenance:${a}`;
+  // Stima senza salvataggio: basta la lettura
+  if (p === '/api/v1/quotes/estimate') return 'quotes:read';
+  // Pagamenti registrati sui lavori
+  if (/^\/api\/v1\/quotes\/[^/]+\/payments$/.test(p)) return `payments:${a}`;
+  if (under('/api/v1/quotes') || p === '/api/quotes') return `quotes:${a}`;
+  if (under('/api/v1/clients')) return `clients:${a}`;
+  if (under('/api/v1/inventory') || p === '/api/inventory' || p === '/api/inventory/consume') return `inventory:${a}`;
+  if (under('/api/v1/maintenance') || p === '/api/maintenance') return `maintenance:${a}`;
+  if (under('/api/v1/webhooks')) return `webhooks:${a}`;
+  if (p === '/api/v1/audit') return write ? null : 'audit:read';
   if (p === '/api/v1/analytics' || p === '/api/analytics') return write ? null : 'analytics:read';
   return null;
 }

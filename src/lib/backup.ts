@@ -16,7 +16,13 @@ const CRITICAL_FILES = [
   'pricing.json',
   'activity.json',
   'clients.json',
-  'catalog.json'
+  'catalog.json',
+  'spool_types.json',
+  'inventory_movements.json',
+  'calc_settings.json',
+  'quotes_archive.json',
+  'webhooks.json',
+  'api_audit.json'
 ];
 
 function ensureDir(dir: string) {

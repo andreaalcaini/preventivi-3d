@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifySessionToken, SESSION_COOKIE_NAME } from '@/lib/auth';
 import { readQuotes, readInventory } from '@/lib/labData';
-import { readProfiles, clientKey } from '@/lib/clientProfiles';
+import { readClients, clientStats } from '@/lib/clientsStore';
 
 /** Valore CSV per Excel in italiano: separatore ";", decimali con la virgola, testo tra virgolette se serve. */
 function cell(v: unknown): string {
@@ -48,23 +48,12 @@ export async function GET(request: NextRequest) {
       ],
     );
   } else if (type === 'clienti') {
-    const profiles = readProfiles();
-    const map = new Map<string, { name: string; contact: string; jobs: number; total: number; due: number }>();
-    for (const q of readQuotes()) {
-      const name = String(q.clientName || '').trim() || 'Senza nome';
-      const e = map.get(clientKey(name)) || { name, contact: '', jobs: 0, total: 0, due: 0 };
-      e.jobs++;
-      e.total += Number(q.totalCalculated) || 0;
-      if ((q.status || 'in_attesa') !== 'saldato') e.due += Number(q.totalCalculated) || 0;
-      if (!e.contact && q.clientContact) e.contact = String(q.clientContact);
-      map.set(clientKey(name), e);
-    }
+    const quotes = readQuotes() as unknown as Parameters<typeof clientStats>[1];
     body = csv(
-      ['Cliente', 'Azienda', 'Contatti', 'Indirizzo', 'Etichette', 'Lavori', 'Totale €', 'Da saldare €', 'Note'],
-      [...map.values()].map(c => {
-        const p = profiles[clientKey(c.name)];
-        const contacts = p?.contacts?.length ? p.contacts.map(x => `${x.label}: ${x.value}`).join(' | ') : c.contact;
-        return [c.name, p?.company || '', contacts, p?.address || '', (p?.tags || []).join(', '), c.jobs, c.total, c.due, p?.notes || ''];
+      ['Cliente', 'Azienda', 'P. IVA', 'Codice fiscale', 'Email', 'Telefono', 'Altri recapiti', 'Indirizzo', 'Etichette', 'Lavori', 'Totale €', 'Pagato €', 'Da saldare €', 'Note'],
+      readClients().map(c => {
+        const st = clientStats(c.id, quotes);
+        return [c.name, c.company, c.vatNumber, c.taxCode, c.email, c.phone, c.contacts.map(x => `${x.label}: ${x.value}`).join(' | '), c.address, c.tags.join(', '), st.jobs, st.total, st.paid, st.due, c.notes];
       }),
     );
   } else {

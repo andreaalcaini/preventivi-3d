@@ -112,6 +112,7 @@ function writeKeys(keys: ApiKeyRecord[]) {
 
 const g = globalThis as unknown as {
   __p3dUsage?: Record<string, KeyUsage>;
+  __p3dAudit?: AuditEvent[];
   __p3dUsageTimer?: NodeJS.Timeout | null;
   __p3dRate?: Map<string, number[]>;
   __p3dLastSeenWrite?: Map<string, number>;
@@ -133,10 +134,47 @@ function scheduleUsageFlush() {
   g.__p3dUsageTimer = setTimeout(() => {
     g.__p3dUsageTimer = null;
     try { atomicWrite(usageFilePath, usageStore()); } catch { /* non bloccante */ }
+    try { if (g.__p3dAudit) atomicWrite(auditFilePath, g.__p3dAudit); } catch { /* non bloccante */ }
   }, 3000);
 }
 
-function recordUsage(keyId: string, event: UsageEvent) {
+/* ---------------- registro accessi globale (audit) ---------------- */
+
+export interface AuditEvent extends UsageEvent { keyId: string; keyName: string; owner: string }
+const auditFilePath = path.join(process.cwd(), 'data', 'api_audit.json');
+const AUDIT_MAX = 10000;
+
+function auditStore(): AuditEvent[] {
+  if (!g.__p3dAudit) {
+    try {
+      const parsed = fs.existsSync(auditFilePath) ? JSON.parse(fs.readFileSync(auditFilePath, 'utf-8')) : [];
+      g.__p3dAudit = Array.isArray(parsed) ? parsed : [];
+    } catch {
+      g.__p3dAudit = [];
+    }
+  }
+  return g.__p3dAudit!;
+}
+
+/** Ultime richieste fatte con le chiavi (dalla più recente). */
+export function readAudit(): AuditEvent[] {
+  // Il proxy può girare in un contesto separato: si usa la copia più recente tra memoria e file
+  let file: AuditEvent[] = [];
+  try {
+    if (fs.existsSync(auditFilePath)) {
+      const parsed = JSON.parse(fs.readFileSync(auditFilePath, 'utf-8'));
+      if (Array.isArray(parsed)) file = parsed;
+    }
+  } catch { /* file danneggiato */ }
+  const mem = g.__p3dAudit;
+  if (mem && mem.length && (!file.length || mem[0].at >= file[0].at)) return mem;
+  return file;
+}
+
+function recordUsage(keyId: string, event: UsageEvent, meta?: { keyName: string; owner: string }) {
+  const audit = auditStore();
+  audit.unshift({ ...event, keyId, keyName: meta?.keyName || '', owner: meta?.owner || '' });
+  if (audit.length > AUDIT_MAX) audit.length = AUDIT_MAX;
   const store = usageStore();
   const u = (store[keyId] ||= { total: 0, denied: 0, daily: {}, recent: [] });
   if (event.status < 400) u.total++; else u.denied++;
@@ -420,7 +458,7 @@ export function authorizeApiKey(rawKey: string, pathname: string, method: string
   if (!record || record.revokedAt) return { ok: false, status: 401, error: 'Chiave API non valida o revocata' };
 
   const log = (status: number) =>
-    recordUsage(record.id, { at: new Date().toISOString(), method, path: pathname, ip, status });
+    recordUsage(record.id, { at: new Date().toISOString(), method, path: pathname, ip, status }, { keyName: record.name, owner: record.ownerUsername });
 
   if (record.expiresAt && Date.parse(record.expiresAt) < Date.now()) {
     log(401);

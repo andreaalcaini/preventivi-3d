@@ -32,7 +32,7 @@
 - **Scorte Minuteria**: tracciamento giacenze e costi unitari per viti, inserti termici in ottone e magneti.
 
 ### 4. 👥 CRM Clienti & Portale Tracciamento Pubblico
-- **Rubrica Clienti**: anagrafica con storico ordini, totale speso, insoluti da saldare e margine generato.
+- **Rubrica Clienti**: schede con ID modificabili in ogni campo (nome, azienda, P. IVA, codice fiscale, email, telefono, indirizzo, altri recapiti, etichette, note); il cambio di nome si applica ai lavori, due schede si possono unire, quelle senza lavori eliminare. Storico ordini, totale speso, pagato, da saldare e margine.
 - **Portale Pubblico per il Cliente (`/ordine`)**: vista elegante e protetta senza login (solo codice univoco dell'ordine). Nessun costo interno (filamento, energia, margine) viene esposto al cliente.
 - **Tracciamento Multi-Ordine (Bundle)**: possibilità di esportare e condividere un unico link con tutti gli ordini del cliente o solo i pezzi ancora da saldare (`/ordine?codes=id1,id2,...`).
 - **Richiesta Preventivo Pubblica (`/richiedi-preventivo`)**: pagina aperta ai clienti per caricare file STL e richiedere quotazioni.
@@ -47,7 +47,7 @@
 - Classifica Top Clienti con medaglie di merito 🥇🥈🥉.
 
 ### 7. 🛡️ Backup & Sicurezza 1-Click
-- Esportazione istantanea di un archivio compresso `.zip` contenente tutti i database JSON (`quotes.json`, `inventory.json`, `maintenance.json`, `users.json`, `api_keys.json`).
+- Esportazione istantanea di un archivio compresso `.zip` contenente tutti i database JSON (lavori, magazzino con tipi di bobina e movimenti, clienti, manutenzione, utenti, chiavi, webhook, impostazioni del calcolatore, archivio). I file caricati sui lavori (`data/files`) non sono inclusi.
 - Ripristino completo e storico dei backup scaricabili.
 - **Backup su Google Drive** (pagina Backup, solo amministratori): collegamento OAuth con permesso `drive.file` (l'app vede solo i file che crea), caricamento manuale o automatico ogni giorno/settimana a un orario scelto, rotazione delle copie e ripristino diretto da Drive. Serve un ID client OAuth di tipo "Applicazione web" creato in Google Cloud Console con l'URI di reindirizzamento mostrato nella pagina; in alternativa `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` nel docker-compose. Il token resta in `data/drive.json`, escluso dai backup.
 
@@ -71,11 +71,18 @@
 
 ### Integrazioni API e agenti AI
 - **Chiavi personali** (`/integrazioni`): gli amministratori e gli operatori a cui un amministratore ha concesso il permesso (interruttore "Chiavi API" nella pagina Utenti) creano e gestiscono le proprie chiavi `p3d_...`; gli amministratori vedono quelle di tutti e possono crearne a nome di chi ha il permesso. Revocando il permesso le chiavi dell'utente vengono sospese. Una chiave non supera mai i permessi del ruolo attuale del proprietario e smette di funzionare se l'utente viene eliminato.
-- **Permessi per area**: Preventivi, Clienti, Magazzino, Manutenzione e Statistiche, ciascuna con nessun accesso, lettura o scrittura. Preset pronti: Assistente AI, Automazione produzione, Report economici, Accesso completo. Le statistiche economiche sono riservate agli amministratori.
+- **Permessi per area**: Preventivi, Clienti, Magazzino, Manutenzione, Pagamenti, Webhook, Registro accessi e Statistiche, ciascuna con nessun accesso, lettura o scrittura. Preset pronti: Assistente AI, Automazione produzione, Report economici, Accesso completo. Statistiche, webhook e registro accessi sono riservati agli amministratori.
 - **Restrizioni**: indirizzi IP o reti consentite (CIDR), limite di richieste al minuto (header `X-RateLimit-*`, `429` con `Retry-After`), scadenza.
 - **Ciclo di vita**: modifica dei permessi senza cambiare la chiave, rigenerazione con gli stessi permessi, revoca immediata, eliminazione. Su disco resta solo l'hash SHA-256.
 - **Registro di utilizzo**: richieste riuscite e rifiutate, grafico degli ultimi 7 giorni, ultime richieste con IP ed esito.
-- **Endpoint v1**: `GET /api/v1/me` (permessi effettivi), `GET|POST /api/v1/quotes`, `GET|PATCH /api/v1/quotes/{id}`, `GET /api/v1/clients`, `GET /api/v1/inventory`, `PATCH /api/v1/inventory/spools/{id}`, `GET /api/v1/maintenance`, `GET /api/v1/analytics`. Accesso negato per impostazione predefinita a tutto il resto.
+- **API in scrittura completa (v1)**:
+  - *Lavori*: creazione completa con calcolo del prezzo, modifica di ogni campo con riconciliazione del magazzino (si scarica o reintegra solo la differenza, riportata in `inventory`), ricalcolo, stima senza salvataggio (`/quotes/estimate`), duplicazione, eliminazione con reintegro e archivio, storico.
+  - *File*: caricamento, elenco, download ed eliminazione; analisi dei `.gcode.3mf` (peso e tempo per piatto) con `?apply=true` per scriverli nel lavoro.
+  - *Pagamenti*: acconti e saldi registrati (nessun incasso online); a saldo zero il lavoro passa a "saldato". PDF di preventivo e ricevuta (non è una fattura). Registro delle stampe eseguite con scarico e scarti.
+  - *Magazzino*: bobine con tipo e tara, pesata singola o multipla (lordo meno tara, 409 senza tara), tipi di bobina, componenti con `deltaQty`, archiviazione, **registro movimenti** con autore e lavoro.
+  - *Clienti* e *manutenzione* (stampanti, ore, interventi con ricambi scaricati dal magazzino).
+  - *Integrazione*: `ETag` / `If-Match` (409 sulle modifiche concorrenti), `Idempotency-Key` sulle creazioni, **webhook** firmati HMAC-SHA256 (`X-P3D-Signature`) per lavori, pagamenti, file e scorte basse, **registro accessi** di tutte le richieste con chiave.
+  - Elenco completo su `GET /api/v1`; accesso negato per impostazione predefinita a tutto il resto.
 - **OpenAPI 3.1** pubblica su `/api/public/openapi.json`, con il permesso richiesto da ogni operazione (`x-required-scope`): importabile in GPT Actions, bridge OpenAPI verso MCP, LangChain, n8n.
 
 ---

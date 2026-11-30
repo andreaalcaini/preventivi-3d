@@ -454,13 +454,33 @@ const GUIDES = ['curl', 'Agenti AI', 'n8n e Make'] as const;
 const ENDPOINTS: Array<[string, string, string, string]> = [
   ['GET', '/api/v1/me', 'Chi sei e quali permessi hai', 'nessuno'],
   ['GET', '/api/v1/quotes', 'Elenco lavori con filtri', 'quotes:read'],
-  ['POST', '/api/v1/quotes', 'Registra una nuova richiesta', 'quotes:write'],
-  ['GET', '/api/v1/quotes/{id}', 'Dettaglio di un lavoro', 'quotes:read'],
-  ['PATCH', '/api/v1/quotes/{id}', 'Cambia stato e scarica il magazzino', 'quotes:write'],
-  ['GET', '/api/v1/clients', 'Clienti, totali e saldo', 'clients:read'],
-  ['GET', '/api/v1/inventory', 'Bobine e componenti', 'inventory:read'],
-  ['PATCH', '/api/v1/inventory/spools/{id}', 'Aggiorna il peso di una bobina', 'inventory:write'],
+  ['POST', '/api/v1/quotes', 'Crea un lavoro completo e calcola il prezzo', 'quotes:write'],
+  ['POST', '/api/v1/quotes/estimate', 'Stima prezzo e costi senza salvare', 'quotes:read'],
+  ['GET', '/api/v1/quotes/{id}', 'Dettaglio di un lavoro (con ETag)', 'quotes:read'],
+  ['PATCH', '/api/v1/quotes/{id}', 'Modifica ogni campo, riconcilia il magazzino', 'quotes:write'],
+  ['DELETE', '/api/v1/quotes/{id}', 'Elimina, reintegra il magazzino e archivia', 'quotes:write'],
+  ['POST', '/api/v1/quotes/{id}/recalculate', 'Ricalcola il prezzo', 'quotes:write'],
+  ['POST', '/api/v1/quotes/{id}/duplicate', 'Duplica il lavoro con i file', 'quotes:write'],
+  ['GET', '/api/v1/quotes/{id}/history', 'Storico modifiche e movimenti', 'quotes:read'],
+  ['GET', '/api/v1/quotes/{id}/files', 'File del lavoro (POST multipart per caricare)', 'quotes:read'],
+  ['POST', '/api/v1/quotes/{id}/files/{fileId}/analyze', 'Peso e tempo per piatto da .gcode.3mf', 'quotes:write'],
+  ['POST', '/api/v1/quotes/{id}/payments', 'Registra acconto o saldo', 'payments:write'],
+  ['GET', '/api/v1/quotes/{id}/document', 'PDF preventivo o ricevuta', 'quotes:read'],
+  ['POST', '/api/v1/quotes/{id}/print-log', 'Registra una stampa eseguita', 'quotes:write'],
+  ['GET', '/api/v1/clients', 'Schede clienti con totali e saldo', 'clients:read'],
+  ['POST', '/api/v1/clients', 'Nuovo cliente o unione di due schede', 'clients:write'],
+  ['PATCH', '/api/v1/clients/{id}', 'Modifica ogni campo del cliente', 'clients:write'],
+  ['GET', '/api/v1/inventory', 'Bobine (con tara) e componenti', 'inventory:read'],
+  ['POST', '/api/v1/inventory/spools', 'Nuova bobina (PATCH: pesata multipla)', 'inventory:write'],
+  ['PATCH', '/api/v1/inventory/spools/{id}', 'Modifica bobina, peso o consumo', 'inventory:write'],
+  ['POST', '/api/v1/inventory/spools/{id}/weigh', 'Pesata: lordo meno tara', 'inventory:write'],
+  ['GET', '/api/v1/inventory/spool-types', 'Tipi di bobina e tare', 'inventory:read'],
+  ['PATCH', '/api/v1/inventory/hardware/{id}', 'Modifica componente o deltaQty', 'inventory:write'],
+  ['GET', '/api/v1/inventory/movements', 'Storico movimenti di magazzino', 'inventory:read'],
   ['GET', '/api/v1/maintenance', 'Stampanti e interventi', 'maintenance:read'],
+  ['POST', '/api/v1/maintenance/printers/{id}/interventions', 'Registra intervento e ricambi', 'maintenance:write'],
+  ['GET', '/api/v1/webhooks', 'Webhook firmati (solo admin)', 'webhooks:read'],
+  ['GET', '/api/v1/audit', 'Registro richieste API (solo admin)', 'audit:read'],
   ['GET', '/api/v1/analytics', 'Fatturato e margini', 'analytics:read'],
 ];
 
@@ -729,7 +749,7 @@ export default function IntegrazioniPage() {
               {ENDPOINTS.map(([method, p, desc, perm]) => (
                 <tr key={method + p}>
                   <td className="px-5 py-3 font-mono text-[13px] text-ink whitespace-nowrap">
-                    <span className={`mr-2 inline-block w-12 font-medium ${method === 'GET' ? 'text-accent-ink' : 'text-warn-ink'}`}>{method}</span>
+                    <span className={`mr-2 inline-block w-14 font-medium ${method === 'GET' ? 'text-accent-ink' : method === 'DELETE' ? 'text-danger-ink' : 'text-warn-ink'}`}>{method}</span>
                     {p}
                   </td>
                   <td className="px-5 py-3 text-ink-muted hidden md:table-cell">{desc}</td>

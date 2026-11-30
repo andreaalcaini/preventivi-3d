@@ -5,10 +5,10 @@ import {
   Users, Search, TrendingUp, Wallet, 
   Package, ChevronRight, AlertCircle, ExternalLink,
   Share2, Printer, Download, CheckCircle2, MessageSquare, 
-  Receipt, Copy, X, FileText, Link as LinkIcon, ArrowLeft
+  Receipt, Copy, X, FileText, Link as LinkIcon, ArrowLeft, UserPlus
 } from 'lucide-react';
 import Link from 'next/link';
-import ClientProfileCard from '@/components/ClientProfileCard';
+import ClientProfileCard, { type ClientRecord } from '@/components/ClientProfileCard';
 
 type JobStatus = 'in_attesa' | 'in_stampa' | 'pronto' | 'saldato';
 
@@ -37,6 +37,8 @@ interface SavedQuote {
 }
 
 interface ClientSummary {
+  id?: string;
+  record?: ClientRecord;
   name: string;
   totalOrders: number;
   totalSpent: number;
@@ -48,6 +50,31 @@ interface ClientSummary {
 
 export default function ClientiPage() {
   const [quotes, setQuotes] = useState<SavedQuote[]>([]);
+  const [records, setRecords] = useState<ClientRecord[]>([]);
+  const [newName, setNewName] = useState('');
+  const [newError, setNewError] = useState('');
+  const loadClients = () =>
+    fetch('/api/clients')
+      .then(r => r.json())
+      .then(d => { if (Array.isArray(d.clients)) setRecords(d.clients); })
+      .catch(() => {});
+  const loadQuotes = () =>
+    fetch('/api/quotes')
+      .then(res => res.json())
+      .then(data => { if (Array.isArray(data)) setQuotes(data); })
+      .catch(err => console.error('Errore lettura clienti', err));
+  const createNewClient = async () => {
+    const name = newName.trim();
+    if (!name) return;
+    setNewError('');
+    const res = await fetch('/api/clients', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) { setNewError(d.error || 'Impossibile creare il cliente'); return; }
+    setNewName('');
+    await loadClients();
+    setSelectedClientName(d.client.name);
+    setMobileTab('detail');
+  };
   const [search, setSearch] = useState('');
   // Ricerca globale: /pagina?cerca=testo
   useEffect(() => {
@@ -77,24 +104,28 @@ export default function ClientiPage() {
       }
     }
 
-    fetch('/api/quotes')
-      .then(res => res.json())
-      .then(data => {
-        if (Array.isArray(data)) {
-          setQuotes(data);
-        }
-      })
-      .catch(err => console.error("Errore lettura clienti", err));
+    // Prima le schede (allineano i lavori con clientId), poi i lavori
+    loadClients().then(loadQuotes);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Aggrega i dati per singolo cliente
   const clientsData = useMemo(() => {
     const map: Record<string, ClientSummary> = {};
+    const byId = new Map(records.map(r => [r.id, r]));
+    const blankSummary = (name: string, record?: ClientRecord): ClientSummary => ({
+      id: record?.id, record, name, totalOrders: 0, totalSpent: 0, totalProfit: 0, pendingPayment: 0, completedOrders: 0, quotes: [],
+    });
+    // Tutte le schede, anche quelle senza lavori
+    for (const r of records) map[r.name] = blankSummary(r.name, r);
 
     quotes.forEach(q => {
-      const name = (q.clientName || 'Cliente Anonimo').trim();
+      const rec = (q as { clientId?: string }).clientId ? byId.get(String((q as { clientId?: string }).clientId)) : undefined;
+      const name = rec?.name || (q.clientName || 'Cliente Anonimo').trim();
       if (!map[name]) {
         map[name] = {
+          id: rec?.id,
+          record: rec,
           name,
           totalOrders: 0,
           totalSpent: 0,
@@ -121,8 +152,8 @@ export default function ClientiPage() {
       }
     });
 
-    return Object.values(map);
-  }, [quotes]);
+    return Object.values(map).sort((a, b) => b.totalSpent - a.totalSpent || a.name.localeCompare(b.name));
+  }, [quotes, records]);
 
   // Totali Generali Laboratorio
   const overallStats = useMemo(() => {
@@ -142,7 +173,11 @@ export default function ClientiPage() {
   // Filtro ricerca clienti
   const filteredClients = useMemo(() => {
     const q = search.toLowerCase();
-    return clientsData.filter(c => c.name.toLowerCase().includes(q));
+    return clientsData.filter(c => {
+      const r = c.record;
+      const hay = [c.name, r?.company, r?.email, r?.phone, r?.vatNumber, r?.taxCode, ...(r?.tags || []), ...(r?.contacts || []).map(x => x.value)].join(' ').toLowerCase();
+      return hay.includes(q);
+    });
   }, [clientsData, search]);
 
   const activeContacts = useMemo(() => {
@@ -439,6 +474,15 @@ export default function ClientiPage() {
           
           {/* COLONNA SINISTRA: ELENCO CLIENTI (5 COLONNE) */}
           <div className={`lg:col-span-5 flex flex-col min-h-0 space-y-2 overflow-hidden ${mobileTab === 'detail' ? 'hidden lg:flex' : 'flex'}`}>
+            <form
+              onSubmit={e => { e.preventDefault(); createNewClient(); }}
+              className="flex flex-shrink-0 gap-2"
+            >
+              <label htmlFor="new-client" className="sr-only">Nome del nuovo cliente</label>
+              <input id="new-client" value={newName} onChange={e => setNewName(e.target.value)} placeholder="Nuovo cliente…" className="field flex-1 py-1.5 text-xs" />
+              <button type="submit" disabled={!newName.trim()} className="btn btn-secondary btn-sm"><UserPlus className="h-3.5 w-3.5" /> Aggiungi</button>
+            </form>
+            {newError && <p role="alert" className="text-xs text-danger-ink">{newError}</p>}
             <div className="relative flex-shrink-0">
               <Search className="w-3.5 h-3.5 text-ink-faint absolute left-3 top-2.5" />
               <input 
@@ -482,6 +526,7 @@ export default function ClientiPage() {
                           )}
                         </div>
                         <p className="text-xs text-ink-muted mt-1 flex items-center gap-2">
+                          {client.record?.company && <><span className="truncate max-w-[140px]">{client.record.company}</span><span>•</span></>}
                           <span>{client.totalOrders} {client.totalOrders === 1 ? 'stampa' : 'stampe'}</span>
                           <span>•</span>
                           <span className="text-ink-muted">Speso: <strong>€{client.totalSpent.toFixed(2)}</strong></span>
@@ -549,11 +594,17 @@ export default function ClientiPage() {
                   </div>
                 </div>
 
-                <ClientProfileCard
-                  key={activeClient.name}
-                  name={activeClient.name}
-                  knownContacts={activeContacts}
-                />
+                {activeClient.record && (
+                  <ClientProfileCard
+                    key={activeClient.record.id}
+                    client={activeClient.record}
+                    jobCount={activeClient.totalOrders}
+                    knownContacts={activeContacts}
+                    others={records.filter(r => r.id !== activeClient.record!.id)}
+                    onSaved={async c => { await loadClients(); await loadQuotes(); setSelectedClientName(c.name); }}
+                    onRemoved={async target => { await loadClients(); await loadQuotes(); setSelectedClientName(target || null); if (!target) setMobileTab('list'); }}
+                  />
+                )}
 
                 {/* Box Statistiche Singolo Cliente */}
                 <div className="grid grid-cols-3 gap-3">

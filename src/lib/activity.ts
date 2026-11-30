@@ -8,7 +8,7 @@ export interface ActivityEntry {
   id: string;
   at: string;
   user: string;
-  area: 'lavori' | 'produzione' | 'magazzino' | 'listino' | 'utenti' | 'chiavi' | 'clienti' | 'catalogo' | 'sistema';
+  area: 'lavori' | 'produzione' | 'magazzino' | 'listino' | 'utenti' | 'chiavi' | 'clienti' | 'catalogo' | 'sistema' | 'manutenzione' | 'integrazioni';
   ref: string;
   text: string;
 }

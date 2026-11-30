@@ -1,65 +1,38 @@
-import { NextResponse } from 'next/server';
-import fs from 'fs';
-import path from 'path';
+import { NextRequest, NextResponse } from 'next/server';
+import { readQuotes, writeQuotes } from '@/lib/labData';
+import { readInventoryFile, writeInventoryFile, adjustSpool, adjustHardware, matchHardware } from '@/lib/inventoryStore';
+import { deductForQuote, touchQuote } from '@/lib/quoteOps';
+import { requestActor } from '@/lib/requestActor';
 
-const dataDir = path.join(process.cwd(), 'data');
-const filePath = path.join(dataDir, 'inventory.json');
-
-interface Spool {
-  id: string;
-  brand: string;
-  material: string;
-  color: string;
-  cost: number;
-  weightTotal: number;
-  weightRemaining: number;
-}
-
-interface HardwareItem {
-  id: string;
-  name: string;
-  qty: number;
-  cost: number;
-}
-
-interface InventoryData {
-  spools: Spool[];
-  hardware: HardwareItem[];
-}
-
-export async function POST(request: Request) {
+/**
+ * Scarico dal magazzino. Con quoteId (pagina Preventivi) scarica il lavoro una sola volta e ne registra il consumo,
+ * così le modifiche successive possono reintegrare o scaricare la differenza. Senza quoteId: scarico libero.
+ */
+export async function POST(request: NextRequest) {
   try {
-    const { spoolId, gramsUsed, bomItems } = await request.json();
+    const { quoteId, spoolId, gramsUsed, bomItems } = await request.json();
+    const actor = requestActor(request);
+    const who = { user: actor?.user, apiKey: actor?.apiKey };
 
-    if (!fs.existsSync(filePath)) {
-      return NextResponse.json({ error: 'File inventario non trovato' }, { status: 404 });
+    if (quoteId) {
+      const quotes = readQuotes();
+      const q = quotes.find(x => String(x.id) === String(quoteId));
+      if (!q) return NextResponse.json({ error: 'Lavoro non trovato' }, { status: 404 });
+      const changes = deductForQuote(q, who);
+      touchQuote(q);
+      writeQuotes(quotes);
+      return NextResponse.json({ success: true, inventory: changes });
     }
 
-    const raw = fs.readFileSync(filePath, 'utf-8');
-    const inventory: InventoryData = JSON.parse(raw);
-
-    // Scala grammi bobina se specificata
+    const inv = readInventoryFile();
     if (spoolId && typeof gramsUsed === 'number' && gramsUsed > 0) {
-      inventory.spools = inventory.spools.map(s => {
-        if (s.id === spoolId) {
-          return { ...s, weightRemaining: Math.max(0, s.weightRemaining - gramsUsed) };
-        }
-        return s;
-      });
+      adjustSpool(String(spoolId), -gramsUsed, { type: 'scarico_lavoro', note: 'Scarico manuale', ...who }, inv);
     }
-
-    // Scala viteria e componenti BOM se presenti nel magazzino
-    if (Array.isArray(bomItems) && bomItems.length > 0) {
-      inventory.hardware = inventory.hardware.map(hw => {
-        const used = bomItems.find((b: { name: string; qty: number }) => b.name.trim().toLowerCase() === hw.name.trim().toLowerCase());
-        if (used) {
-          return { ...hw, qty: Math.max(0, hw.qty - (used.qty || 1)) };
-        }
-        return hw;
-      });
+    for (const b of Array.isArray(bomItems) ? bomItems : []) {
+      const hw = matchHardware(b, inv.hardware);
+      if (hw) adjustHardware(hw.id, -(Number(b.qty) || 1), { type: 'scarico_lavoro', note: 'Scarico manuale distinta', ...who }, inv);
     }
-
-    fs.writeFileSync(filePath, JSON.stringify(inventory, null, 2), 'utf-8');
+    writeInventoryFile(inv);
     return NextResponse.json({ success: true });
   } catch {
     return NextResponse.json({ error: 'Errore durante lo scarico dal magazzino' }, { status: 500 });

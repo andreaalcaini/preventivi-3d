@@ -1,11 +1,11 @@
 import fs from 'fs';
 import path from 'path';
+import { activeInventory } from '@/lib/inventoryStore';
 
 /** Accesso server-side ai file dati del laboratorio, usato dall'API v1 per le integrazioni. */
 
 const dataDir = path.join(process.cwd(), 'data');
 const quotesPath = path.join(dataDir, 'quotes.json');
-const inventoryPath = path.join(dataDir, 'inventory.json');
 
 export const JOB_STATUSES = ['richiesta', 'in_attesa', 'in_stampa', 'pronto', 'saldato'] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
@@ -31,11 +31,6 @@ export interface QuoteRecord {
   [key: string]: unknown;
 }
 
-interface InventoryData {
-  spools: Array<{ id: string; weightRemaining: number; [key: string]: unknown }>;
-  hardware: Array<{ id: string; name: string; qty: number; [key: string]: unknown }>;
-}
-
 function readJson<T>(file: string, fallback: T): T {
   try {
     if (!fs.existsSync(file)) return fallback;
@@ -59,33 +54,9 @@ export function writeQuotes(quotes: QuoteRecord[]) {
   writeJson(quotesPath, quotes);
 }
 
-export function readInventory(): InventoryData {
-  const inv = readJson<InventoryData>(inventoryPath, { spools: [], hardware: [] });
-  return { spools: inv.spools || [], hardware: inv.hardware || [] };
-}
-
-export function writeInventory(inventory: InventoryData) {
-  writeJson(inventoryPath, inventory);
-}
-
-/** Stessa regola del gestionale: passando a "in_stampa" o "saldato" il materiale viene scaricato una sola volta. */
-export function consumeForQuote(quote: QuoteRecord) {
-  const qty = Math.max(1, Number(quote.quantity) || 1);
-  const grams = ((parseFloat(String(quote.weight ?? 0)) || 0) + (parseFloat(String(quote.purgeWeight ?? 0)) || 0)) * qty;
-  const inventory = readInventory();
-
-  if (quote.spoolId && grams > 0) {
-    inventory.spools = inventory.spools.map(s =>
-      s.id === quote.spoolId ? { ...s, weightRemaining: Math.max(0, s.weightRemaining - grams) } : s
-    );
-  }
-  for (const item of quote.extraBom || []) {
-    const used = (parseFloat(String(item.qty)) || 1) * qty;
-    inventory.hardware = inventory.hardware.map(hw =>
-      hw.name.trim().toLowerCase() === item.name.trim().toLowerCase() ? { ...hw, qty: Math.max(0, hw.qty - used) } : hw
-    );
-  }
-  writeJson(inventoryPath, inventory);
+/** Magazzino senza le voci archiviate (lettura). Le scritture passano da inventoryStore, che registra i movimenti. */
+export function readInventory() {
+  return activeInventory();
 }
 
 /** Vista compatta di un preventivo, pensata per agenti AI e automazioni. */

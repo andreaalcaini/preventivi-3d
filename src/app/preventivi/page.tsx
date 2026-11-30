@@ -187,7 +187,9 @@ export default function PreventiviPage() {
       await fetch('/api/inventory/consume', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        // Con quoteId il server scarica il lavoro una sola volta e ne registra il consumo
         body: JSON.stringify({
+          quoteId: item.id,
           spoolId: item.spoolId,
           gramsUsed: grams,
           bomItems: scaledBom

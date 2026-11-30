@@ -13,6 +13,7 @@ import Link from 'next/link';
 import StlViewer from '@/components/StlViewer';
 import MakerWorldModelViewer from '@/components/MakerWorldModelViewer';
 import { parseSlicerFiles } from '@/lib/slicerParser';
+import { calcQuoteTotals } from '@/lib/quoteCalc';
 import { analyzeModelFile, type MeshStats } from '@/lib/meshAnalysis';
 import { getWhatsAppUrl } from '@/lib/whatsapp';
 import QrLabelModal, { ParcelLabelData } from '@/components/QrLabelModal';
@@ -210,6 +211,23 @@ export default function QuoteCalculator() {
     return defaultSettings;
   })();
 
+  // Le impostazioni stanno sul server (servono anche alle API); il browser ne tiene una copia
+  useEffect(() => {
+    fetch('/api/settings/calculator')
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (!d) return;
+        if (d.saved) {
+          localStorage.setItem('3dQuoteSettings', JSON.stringify(d.settings));
+          window.dispatchEvent(new Event('storage'));
+        } else if (rawSavedSettings) {
+          fetch('/api/settings/calculator', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: rawSavedSettings }).catch(() => {});
+        }
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const [quote, setQuote] = useState<QuoteState>(emptyQuote);
   const [savedQuotes, setSavedQuotes] = useState<SavedQuote[]>([]);
 
@@ -300,73 +318,15 @@ export default function QuoteCalculator() {
     setSettingsOverride(newSettings);
     localStorage.setItem('3dQuoteSettings', JSON.stringify(newSettings));
     window.dispatchEvent(new Event('storage'));
+    fetch('/api/settings/calculator', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(newSettings) }).catch(() => {});
   };
 
   const updateQuote = <K extends keyof QuoteState>(key: K, value: QuoteState[K]) => {
     setQuote(prev => ({ ...prev, [key]: value }));
   };
 
-  const calcTotals = () => {
-    const qty = Math.max(1, parseInt(quote.quantity?.toString() || '1', 10) || 1);
-
-    const unitMaterialCost = ((parseFloat(quote.weight.toString()) || 0) + (parseFloat(quote.purgeWeight.toString()) || 0)) * ((parseFloat(quote.spoolCost.toString()) || 0) / 1000);
-    const unitPrintTimeHours = (parseFloat(quote.hours.toString()) || 0) + ((parseFloat(quote.mins.toString()) || 0) / 60);
-    const unitEnergyCost = (settings.watt / 1000) * unitPrintTimeHours * settings.powerCost;
-    const unitWearCost = unitPrintTimeHours * settings.wearCost;
-    const unitExtraHardwareCost = quote.extraBom.reduce((sum, item) => sum + ((parseFloat(item.qty.toString()) || 0) * (parseFloat(item.cost.toString()) || 0)), 0);
-
-    const materialCost = unitMaterialCost * qty;
-    const energyCost = unitEnergyCost * qty;
-    const wearCost = unitWearCost * qty;
-    const extraHardwareCost = unitExtraHardwareCost * qty;
-    const printTimeHours = unitPrintTimeHours * qty;
-    
-    const laborTimeHours = ((parseFloat(quote.prepMins.toString()) || 0) + (parseFloat(quote.postMins.toString()) || 0)) / 60;
-    const laborCost = laborTimeHours * settings.laborRate;
-    
-    const servicesCost = (parseFloat(quote.cadCost.toString()) || 0) + (parseFloat(quote.urgencyCost.toString()) || 0);
-
-    const subtotalVivo = materialCost + energyCost + wearCost + laborCost + extraHardwareCost + servicesCost;
-    const costWithRisk = subtotalVivo * (1 + (settings.risk / 100));
-    
-    const baseFinal = costWithRisk * (1 + (settings.markup / 100));
-    const discountAmount = baseFinal * ((parseFloat(quote.discount.toString()) || 0) / 100);
-    const unroundedPrice = Math.max(0, baseFinal - discountAmount);
-
-    // Calcolo Arrotondamento (per eccesso, per scarto o al più vicino)
-    const mode: RoundingMode = quote.roundingMode || settings.defaultRoundingMode || 'none';
-    const step = Math.max(0.01, parseFloat(quote.roundingStep?.toString() || settings.defaultRoundingStep?.toString() || '0.50') || 0.50);
-
-    let finalPrice = unroundedPrice;
-    let roundingDelta = 0;
-
-    if (mode !== 'none' && unroundedPrice > 0 && step > 0) {
-      const eps = 1e-9;
-      if (mode === 'excess') {
-        finalPrice = Math.ceil((unroundedPrice - eps) / step) * step;
-      } else if (mode === 'defect') {
-        finalPrice = Math.floor((unroundedPrice + eps) / step) * step;
-      } else if (mode === 'nearest') {
-        finalPrice = Math.round(unroundedPrice / step) * step;
-      }
-      finalPrice = Math.max(0, Math.round(finalPrice * 100) / 100);
-      roundingDelta = Math.round((finalPrice - unroundedPrice) * 100) / 100;
-    } else {
-      finalPrice = Math.round(unroundedPrice * 100) / 100;
-    }
-
-    const unitPrice = qty > 0 ? Math.round((finalPrice / qty) * 100) / 100 : finalPrice;
-    const estimatedProfit = Math.max(0, finalPrice - (materialCost + energyCost + wearCost + extraHardwareCost));
-
-    return {
-      qty,
-      unitPrice,
-      unitMaterialCost,
-      unitPrintTimeHours,
-      materialCost, energyCost, wearCost, laborCost, extraHardwareCost, servicesCost,
-      subtotalVivo, costWithRisk, baseFinal, discountAmount, unroundedPrice, roundingDelta, finalPrice, estimatedProfit, printTimeHours
-    };
-  };
+  // Stessa formula usata dal server per ricalcolo e stima (src/lib/quoteCalc.ts)
+  const calcTotals = () => calcQuoteTotals(quote, settings);
 
   const totals = calcTotals();
 

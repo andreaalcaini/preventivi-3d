@@ -1,100 +1,103 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readQuotes, writeQuotes, summarizeQuote, JOB_STATUSES, type JobStatus, type QuoteRecord } from '@/lib/labData';
 import { broadcastLabNotification } from '@/lib/notification-bus';
-import { actorLabel } from '@/lib/keyContext';
 import { newOrderCode } from '@/lib/orderCode';
+import { requestActor } from '@/lib/requestActor';
+import { applyQuoteFields, recalcQuote, quoteView } from '@/lib/quoteFields';
+import { deductForQuote } from '@/lib/quoteOps';
+import { err, unauthorized, idempotent, readJsonBody, etagOf } from '@/lib/apiHelpers';
+import { readClients, writeClients, attachClient } from '@/lib/clientsStore';
+import { logActivity } from '@/lib/activity';
+import { emitWebhook } from '@/lib/webhooks';
 
 /**
- * GET /api/v1/quotes?status=in_attesa&client=mario&q=supporto&limit=50
+ * GET /api/v1/quotes?status=in_attesa&client=mario&clientId=...&q=supporto&limit=50
  * Elenco preventivi e lavori, dal più recente.
  */
 export async function GET(request: NextRequest) {
+  if (!requestActor(request)) return unauthorized();
   const params = request.nextUrl.searchParams;
   const status = params.get('status');
   const client = params.get('client')?.toLowerCase();
+  const clientId = params.get('clientId');
   const query = params.get('q')?.toLowerCase();
   const limit = Math.min(Math.max(Number(params.get('limit')) || 50, 1), 500);
 
   if (status && !JOB_STATUSES.includes(status as JobStatus)) {
-    return NextResponse.json({ error: `status non valido, valori ammessi: ${JOB_STATUSES.join(', ')}` }, { status: 400 });
+    return err(400, `status non valido, valori ammessi: ${JOB_STATUSES.join(', ')}`);
   }
-
+  readClients();
   const items = readQuotes()
-    .map(summarizeQuote)
+    .filter(q => (clientId ? q.clientId === clientId : true))
+    .map(q => ({ ...summarizeQuote(q), clientId: (q.clientId as string) || null, updatedAt: (q.updatedAt as string) || null, version: Number(q.version) || 1 }))
     .filter(q => (status ? q.status === status : true))
     .filter(q => (client ? q.clientName.toLowerCase().includes(client) : true))
-    .filter(q => (query ? `${q.name} ${q.material} ${q.clientName}`.toLowerCase().includes(query) : true))
+    .filter(q => (query ? `${q.name} ${q.material} ${q.clientName} ${q.id}`.toLowerCase().includes(query) : true))
     .reverse();
 
   return NextResponse.json({ total: items.length, items: items.slice(0, limit) });
 }
 
 /**
- * POST /api/v1/quotes: registra una nuova richiesta (stato "richiesta") da quotare nel calcolatore.
- * Campi: name*, clientName*, clientContact, material, color, quantity, description, weightGrams, printTimeMinutes, makerWorldUrl
+ * POST /api/v1/quotes: crea un lavoro con tutti i campi (name obbligatorio, cliente con clientId o clientName).
+ * Senza totalCalculated il prezzo viene calcolato con le impostazioni del calcolatore.
+ * Supporta Idempotency-Key.
  */
 export async function POST(request: NextRequest) {
-  const body = await request.json().catch(() => null);
-  const name = typeof body?.name === 'string' ? body.name.trim() : '';
-  const clientName = typeof body?.clientName === 'string' ? body.clientName.trim() : '';
-  if (!name || !clientName) {
-    return NextResponse.json({ error: 'name e clientName sono obbligatori' }, { status: 400 });
-  }
+  const actor = requestActor(request);
+  if (!actor) return unauthorized();
+  const { text, json: body } = await readJsonBody(request);
+  if (!body) return err(400, 'Corpo JSON mancante o non valido');
 
-  const minutes = Math.max(0, Number(body.printTimeMinutes) || 0);
-  const now = new Date();
-  const savedAt = now.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-  const id = newOrderCode(new Set(readQuotes().map(q => String(q.id))));
+  return idempotent(request, actor, text, async () => {
+    if (!String(body.name || '').trim()) return err(400, 'name è obbligatorio');
+    if (!body.clientId && !String(body.clientName || '').trim()) return err(400, 'Indica clientId oppure clientName');
 
-  const quote: QuoteRecord = {
-    id,
-    name: name.slice(0, 120),
-    clientName: clientName.slice(0, 120),
-    clientContact: String(body.clientContact || '').slice(0, 120),
-    description: String(body.description || '').slice(0, 2000),
-    pricingType: 'richiesta_cliente',
-    makerWorldUrl: String(body.makerWorldUrl || ''),
-    material: String(body.material || 'PLA'),
-    preferredColor: String(body.color || 'Da concordare'),
-    quantity: Math.max(1, Math.round(Number(body.quantity) || 1)),
-    spoolCost: 0,
-    weight: Math.max(0, Number(body.weightGrams) || 0),
-    multiColor: false,
-    colorChanges: 0,
-    purgeWeight: 0,
-    hours: Math.floor(minutes / 60),
-    mins: Math.round(minutes % 60),
-    prepMins: 0,
-    postMins: 0,
-    extraBom: [],
-    cadCost: 0,
-    urgencyCost: 0,
-    discount: 0,
-    savedAt,
-    totalCalculated: 0,
-    estimatedProfit: 0,
-    status: 'richiesta',
-    inventoryDeducted: false,
-    source: actorLabel(request),
-  };
+    const quotes = readQuotes();
+    const now = new Date();
+    const id = newOrderCode(new Set(quotes.map(q => String(q.id))));
+    const q: QuoteRecord = {
+      id, name: '', clientName: '', clientContact: '', pricingType: 'richiesta_cliente', makerWorldUrl: '', material: 'PLA',
+      spoolId: '', spoolCost: 25, weight: 0, multiColor: false, colorChanges: 0, purgeWeight: 0, hours: 0, mins: 0, prepMins: 0, postMins: 0,
+      extraBom: [], cadCost: 0, urgencyCost: 0, discount: 0, roundingMode: 'none', roundingStep: 0.5, quantity: 1,
+      savedAt: now.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+      totalCalculated: 0, estimatedProfit: 0, status: 'richiesta', inventoryDeducted: false,
+      createdAt: now.toISOString(), updatedAt: now.toISOString(), version: 1, source: actor.label,
+    };
+    // Compatibilità: printTimeMinutes e weightGrams della prima versione dell'API
+    const input = { ...body };
+    if (input.printTimeMinutes !== undefined && input.hours === undefined) {
+      const m = Math.max(0, Number(input.printTimeMinutes) || 0);
+      input.hours = Math.floor(m / 60);
+      input.mins = Math.round(m % 60);
+    }
+    if (input.weightGrams !== undefined && input.weight === undefined) input.weight = input.weightGrams;
+    if (input.color !== undefined && input.preferredColor === undefined) input.preferredColor = input.color;
 
-  writeQuotes([quote, ...readQuotes()]);
+    const { errors } = applyQuoteFields(q, input);
+    if (errors.length) return err(400, errors.join('; '), { errors });
 
-  try {
-    broadcastLabNotification({
-      type: 'quote_request',
-      title: 'Nuova richiesta via API',
-      projectName: quote.name,
-      clientName: quote.clientName || '',
-      clientContact: quote.clientContact || '',
-      totalCalculated: 0,
-      material: quote.material || '',
-      dateStr: savedAt,
-      trackingUrl: `/ordine?code=${id}`,
-    });
-  } catch {
-    // la notifica in-app non deve far fallire la creazione
-  }
+    const clients = readClients();
+    if (attachClient(q, clients).created) writeClients(clients);
+    const totals = body.totalCalculated !== undefined ? undefined : recalcQuote(q);
+    if (body.totalCalculated !== undefined) q.totalCalculated = Math.max(0, Number(body.totalCalculated) || 0);
 
-  return NextResponse.json({ success: true, id, trackingUrl: `/ordine?code=${id}`, quote: summarizeQuote(quote) }, { status: 201 });
+    const inventory = (q.status === 'in_stampa' || q.status === 'saldato') ? deductForQuote(q, { user: actor.user, apiKey: actor.apiKey }) : [];
+    writeQuotes([q, ...quotes]);
+
+    logActivity(actor.label, 'lavori', id, `Nuovo lavoro via API: "${q.name}" per ${q.clientName}`);
+    emitWebhook('quote.created', { quote: quoteView(q) });
+    try {
+      broadcastLabNotification({
+        type: 'quote_request', title: 'Nuovo lavoro via API', projectName: q.name, clientName: String(q.clientName || ''),
+        clientContact: String(q.clientContact || ''), totalCalculated: Number(q.totalCalculated) || 0, material: String(q.material || ''),
+        dateStr: String(q.savedAt || ''), trackingUrl: `/ordine?code=${id}`,
+      });
+    } catch { /* notifica facoltativa */ }
+
+    return NextResponse.json(
+      { success: true, id, trackingUrl: `/ordine?code=${id}`, quote: quoteView(q), ...(totals ? { totals } : {}), inventory },
+      { status: 201, headers: { ETag: etagOf(id, 1) } },
+    );
+  });
 }
