@@ -585,8 +585,8 @@ ${item.extraBom && item.extraBom.length > 0 ? `- Componenti: ${item.extraBom.map
                   </div>
 
                   {/* BARRA AZIONI CON TASTO MODIFICA */}
-                  <div className="pt-3 border-t border-line flex items-center justify-between gap-2">
-                    <select 
+                  <div className="pt-3 border-t border-line flex flex-wrap items-center justify-between gap-2 min-w-0">
+                    <select
                       value={currentStatus}
                       onChange={(e) => handleStatusChange(item.id, e.target.value as JobStatus)}
                       className={`text-xs font-semibold px-2.5 py-1.5 rounded-lg border outline-none bg-sunken cursor-pointer ${conf.text} ${conf.border}`}
@@ -598,7 +598,7 @@ ${item.extraBom && item.extraBom.length > 0 ? `- Componenti: ${item.extraBom.map
                       <option value="saldato" className="bg-surface text-accent-ink">Saldato</option>
                     </select>
 
-                    <div className="flex items-center gap-1">
+                    <div className="ml-auto flex flex-wrap items-center justify-end gap-0.5 min-w-0">
                       {/* Tasto Invia su WhatsApp */}
                       <a
                         href={getWhatsAppUrl({
