@@ -5,8 +5,9 @@ import {
   Box, Plus, Trash2, Layers, Wrench, Search, 
   CheckCircle2, Scale, Pencil, X, AlertTriangle, 
   Info, Sparkles, RefreshCw, SlidersHorizontal, QrCode,
-  Printer, CheckSquare
+  Printer, CheckSquare, ArrowLeftRight, History
 } from 'lucide-react';
+import { MovementsTab, SpoolHistoryModal } from './movements';
 import { 
   SPOOL_TARE_PRESETS, 
   findSuggestedTare, 
@@ -43,7 +44,8 @@ interface InventoryData {
 }
 
 export default function MagazzinoPage() {
-  const [activeTab, setActiveTab] = useState<'spools' | 'hardware'>('spools');
+  const [activeTab, setActiveTab] = useState<'spools' | 'hardware' | 'movements'>('spools');
+  const [historySpool, setHistorySpool] = useState<Spool | null>(null);
   const [inventory, setInventory] = useState<InventoryData>({ spools: [], hardware: [] });
   const [search, setSearch] = useState('');
   const [savedSuccess, setSavedSuccess] = useState(false);
@@ -344,6 +346,14 @@ export default function MagazzinoPage() {
                 }`}
               >
                 <Wrench className="w-3.5 h-3.5" /> Minuteria ({inventory.hardware.length})
+              </button>
+              <button
+                onClick={() => setActiveTab('movements')}
+                className={`flex items-center justify-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold transition-all ${
+                  activeTab === 'movements' ? 'bg-accent text-on-accent shadow-sm ' : 'text-ink-muted hover:text-on-accent'
+                }`}
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5" /> Movimenti
               </button>
             </div>
           </div>
@@ -741,6 +751,14 @@ export default function MagazzinoPage() {
                             />
                             <span className="text-[11px] text-ink-faint">g</span>
 
+                            <button
+                              onClick={() => setHistorySpool(spool)}
+                              className="p-1.5 rounded-lg text-ink-faint hover:bg-raised hover:text-ink transition-colors ml-1"
+                              title="Storico movimenti"
+                            >
+                              <History className="w-4 h-4" />
+                            </button>
+
                             <button 
                               onClick={() => handleDeleteSpool(spool.id)}
                               className="p-1.5 hover:bg-danger-soft rounded-lg text-ink-faint hover:text-danger-ink transition-colors ml-1"
@@ -763,6 +781,8 @@ export default function MagazzinoPage() {
         )}
 
         {/* CONTENUTO TAB 2: HARDWARE & BOM */}
+        {activeTab === 'movements' && <MovementsTab spools={inventory.spools} />}
+
         {activeTab === 'hardware' && (
           <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 overflow-hidden">
             
@@ -1330,6 +1350,8 @@ export default function MagazzinoPage() {
         )}
 
         {/* MODALE ETICHETTA QR BOBINA / BILANCIA */}
+        {historySpool && <SpoolHistoryModal spool={historySpool} onClose={() => setHistorySpool(null)} />}
+
         {activeSpoolLabel && (
           <QrLabelModal 
             data={activeSpoolLabel} 
